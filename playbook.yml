@@ -1,0 +1,181 @@
+---
+- name: Setup Local dev env
+  hosts: localhost
+  connection: local
+
+  tasks:
+    - name: 🧐 Verify user variables
+      debug:
+        msg:
+          - "ansible_user_dir is: {{ ansible_user_dir }}"
+          - "ansible_user_id is: {{ ansible_user_id }}"
+          - "SUDO_USER env var is: {{ ansible_env.SUDO_USER | default('Not Set') }}"
+          
+    - name: Create user config dir
+      file:
+        path: "{{ ansible_env.HOME }}/.config"
+        state: directory
+        mode: '0755'
+      tags:
+        - config
+    
+    - name: Create user .local/bin folder
+      file:
+        path: "{{ ansible_user_dir }}/.local/bin"
+        state: directory
+        mode: '0755'
+      tags:
+        - config
+
+          
+    - name: Install system packages
+      become: yes
+      ansible.builtin.apt:
+        name: 
+          - zsh
+          - curl
+          - wget
+          - git
+          - podman
+          - unzip
+          - lazygit
+        state: present
+        update_cache: yes
+      tags:
+        - packages
+
+    - name: Install oh-my-zsh
+      become: no
+      shell: >
+        sh -c "$(curl -fsSL https://raw.github.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended
+      args:
+        creates: "{{ ansible_user_dir }}/.oh-my-zsh"
+      tags:
+        - zsh
+    
+    - name: Find zsh-path
+      command: which zsh
+      register: zsh_path
+      changed_when: false
+
+    - name: Change users default shell
+      become: no
+      user: 
+        name: "{{ ansible_user_id }}"
+        shell: "{{ zsh_path.stdout }}"
+
+
+    - name: Install starship prompt
+      become: no
+      shell: 'curl -sS https://starship.rs/install.sh | sh -s -- -y'
+      args:
+        creates: /usr/local/bin/starship
+      tags:
+        - starship
+        
+    - name: Pull starship.toml from Github rep
+      get_url:
+        url: https://raw.githubusercontent.com/jkausti/dot-files/refs/heads/main/starship.toml
+        dest: "{{ ansible_env.HOME }}/.config/starship.toml"
+        mode: '0644'
+        force: yes
+      tags:
+        - config
+  
+    - name: Remove .zshrc before pulling again
+      file:
+        path: "{{ ansible_user_dir }}/.zshrc"
+        state: absent
+      tags:
+        - config
+
+
+    - name: Pull .zshrc from Github rep
+      get_url:
+        url: https://raw.githubusercontent.com/jkausti/dot-files/refs/heads/main/.zshrc
+        dest: "{{ ansible_env.HOME }}/.zshrc"
+        mode: '0644'
+        force: yes
+      tags:
+        - config
+        
+
+    - name: Install cargo
+      shell: 'curl https://sh.rustup.rs -sSf | sh -s -- -y'
+      args:
+        creates: '{{ ansible_user_dir }}/.cargo'
+      tags:
+        - rust
+  
+    - name: Create Downloads folder
+      file:
+        path: "{{ ansible_user_dir }}/Downloads" 
+        state: directory
+        mode: '0755'
+      tags:
+        - config
+
+    - name: Install Neovim
+      shell: 'wget -P {{ ansible_user_dir }}/Downloads https://github.com/neovim/neovim/releases/latest/download/nvim-linux-x86_64.tar.gz'
+      tags:
+        - neovim
+      
+    - name: Create Neovim folder
+      file:
+        path: "{{ ansible_user_dir }}/Neovim" 
+        state: directory
+        mode: '0755'
+      tags:
+        - neovim
+
+    - name: unpack Neovim
+      shell: 'tar -xvf {{ ansible_user_dir }}/Downloads/nvim-linux-x86_64.tar.gz -C {{ ansible_user_dir }}/Neovim/'
+      args:
+        creates: "{{ ansible_user_dir }}/Downloads/nvim-linux-x86_64"
+      tags:
+        - neovim
+        
+    - name: Create Neovim symlink
+      shell: 'ln -s {{ ansible_user_dir }}/Neovim/nvim-linux-x86_64/bin/nvim {{ ansible_user_dir }}/.local/bin/nvim' 
+      args:
+        creates: '{{ ansible_user_dir }}/.local/bin/nvim'
+      tags:
+        - neovim
+    
+    - name: Pull Astronvim config
+      shell: "git clone https://github.com/jkausti/avim-config.git {{ ansible_user_dir }}/.config/avim"
+      args:
+        creates: "{{ ansible_user_dir }}/.config/avim"
+      tags:
+        - neovim
+
+    - name: Install nvm
+      shell: "curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash -s -- -y"
+      args:
+        creates: "{{ ansible_user_dir }}/.nvm"
+      tags:
+        - node
+      
+    - name: Install uv
+      shell: "curl -LsSf https://astral.sh/uv/install.sh | sh"
+      args:
+        creates: "{{ ansible_user_dir }}/.local/bin/uv"
+      tags:
+        - python
+
+    - name: Install Github CLI
+      become: yes
+      shell: >
+        (type -p wget >/dev/null || (apt update && apt install wget -y)) \
+        && mkdir -p -m 755 /etc/apt/keyrings \
+        && out=$(mktemp) && wget -nv -O$out https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+        && cat $out | tee /etc/apt/keyrings/githubcli-archive-keyring.gpg > /dev/null \
+        && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+        && mkdir -p -m 755 /etc/apt/sources.list.d \
+        && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | tee /etc/apt/sources.list.d/github-cli.list > /dev/null \
+        && apt update \
+        && apt install gh -y
+      tags:
+        - git
+
+      
